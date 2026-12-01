@@ -49,3 +49,23 @@ describe("formatKstStamp", () => {
     expect(formatKstStamp("2026-11-01T09:05:00")).toBe("2026-11-01(일) 09:05");
   });
 });
+
+describe("isStale: 날짜가 아니라 시각으로 판단", () => {
+  const dawn = "2026-12-01T05:30:12"; // 화요일 장 시작 전 수집(전날 시간외)
+
+  it("장 시작 전 수집분은 그날 시세로 치지 않는다", () => {
+    expect(isStale(dawn, at("2026-12-01T10:31:00"), 60)).toBe(true);
+    expect(isStale(dawn, at("2026-12-01T15:45:00"), 60)).toBe(true); // 실제로 놓쳤던 경우
+    expect(isStale(dawn, at("2026-12-01T20:00:00"), 60)).toBe(true);
+  });
+
+  it("장 시작 직후와 마감 무렵 수집분은 정상", () => {
+    expect(isStale(dawn, at("2026-12-01T09:30:00"), 60)).toBe(false);
+    expect(isStale("2026-12-01T15:10:00", at("2026-12-01T20:00:00"), 60)).toBe(false);
+  });
+
+  it("장 시작 전: 직전 거래일 마감 데이터가 없으면 지연", () => {
+    expect(isStale("2026-11-27T16:40:00", at("2026-12-01T08:00:00"), 60)).toBe(true);
+    expect(isStale("2026-11-30T16:40:00", at("2026-12-01T08:00:00"), 60)).toBe(false);
+  });
+});

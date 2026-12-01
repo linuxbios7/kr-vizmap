@@ -19,21 +19,42 @@ function parseKst(s: string): Date {
 
 const minutes = (d: Date) => d.getUTCHours() * 60 + d.getUTCMinutes();
 const weekday = (d: Date) => d.getUTCDay() >= 1 && d.getUTCDay() <= 5;
-const sameDay = (a: Date, b: Date) => a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
 
 export function isMarketOpen(nowKst: Date): boolean {
   const m = minutes(nowKst);
   return weekday(nowKst) && m >= OPEN_MIN && m <= CLOSE_MIN;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** KST 벽시계 날짜의 hh:mm 시각 (UTC 필드 Date) */
+const atMinutes = (d: Date, m: number) =>
+  new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + m * 60_000);
+
+/** 직전 평일의 장 마감 시각 */
+function prevTradingClose(nowKst: Date): Date {
+  let d = new Date(atMinutes(nowKst, 0).getTime() - DAY_MS);
+  while (!weekday(d)) d = new Date(d.getTime() - DAY_MS);
+  return atMinutes(d, CLOSE_MIN);
+}
+
 /**
- * 장중이면 마지막 수집이 maxLagMin분보다 오래됐을 때, 평일 장 마감(+maxLag) 후면 오늘 시세가 없을 때 지연.
+ * 이 시각(KST 벽시계)보다 오래된 수집이면 지연.
+ * 장중·장 마감 후는 min(지금, 15:30) - maxLag, 장 시작 직후·장 전·주말은 직전 거래일 마감 - maxLag.
+ * 날짜가 아니라 시각으로 비교하므로 장 시작 전(새벽)에 받은 데이터는 그날 시세로 치지 않는다.
  */
+export function staleThreshold(nowKst: Date, maxLagMin: number): Date {
+  const lag = maxLagMin * 60_000;
+  if (weekday(nowKst) && minutes(nowKst) >= OPEN_MIN) {
+    const close = atMinutes(nowKst, CLOSE_MIN);
+    const t = Math.min(nowKst.getTime(), close.getTime()) - lag;
+    if (t >= atMinutes(nowKst, OPEN_MIN).getTime()) return new Date(t);
+  }
+  return new Date(prevTradingClose(nowKst).getTime() - lag);
+}
+
+/** 시세 지연 여부 (휴장일은 고려하지 않는다). lastCollected는 KST 벽시계 문자열 */
 export function isStale(lastCollected: string | null, now: Date, maxLagMin: number): boolean {
   if (!lastCollected) return true;
-  const n = kst(now);
-  const last = parseKst(lastCollected);
-  if (isMarketOpen(n)) return n.getTime() - last.getTime() > maxLagMin * 60_000;
-  const afterClose = weekday(n) && minutes(n) > CLOSE_MIN + maxLagMin;
-  return afterClose && !sameDay(last, n) && last.getTime() < n.getTime();
+  return parseKst(lastCollected).getTime() < staleThreshold(kst(now), maxLagMin).getTime();
 }

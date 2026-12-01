@@ -95,3 +95,20 @@ def test_parse_bars():
     ]
     (bar,) = parse_bars(rows)
     assert bar.day == date(2026, 10, 23) and bar.close == 213500.0 and bar.volume == 16145972
+
+
+def test_staleness_uses_time_not_date():
+    lag = timedelta(minutes=60)
+    tue = datetime(2026, 12, 1)  # 화요일
+    dawn = tue.replace(hour=5, minute=30)  # 장 시작 전에 받은 데이터(전날 시간외)
+    # 장 시작 전 수집분은 그날 시세로 치지 않는다 (장중·마감 후 모두 지연)
+    assert is_stale(dawn, tue.replace(hour=10, minute=31), lag)
+    assert is_stale(dawn, tue.replace(hour=15, minute=45), lag)
+    assert is_stale(dawn, tue.replace(hour=20), lag)
+    # 장 시작 직후(lag 이내)에는 전날 마감 후 데이터면 정상
+    assert not is_stale(dawn, tue.replace(hour=9, minute=30), lag)
+    # 마감 무렵 수집분은 저녁에도 정상
+    assert not is_stale(tue.replace(hour=15, minute=10), tue.replace(hour=20), lag)
+    # 장 시작 전: 직전 거래일(월) 마감 데이터가 없으면 지연
+    assert is_stale(datetime(2026, 11, 27, 16, 40), tue.replace(hour=8), lag)  # 금요일 데이터
+    assert not is_stale(datetime(2026, 11, 30, 16, 40), tue.replace(hour=8), lag)
